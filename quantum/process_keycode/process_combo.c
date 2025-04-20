@@ -16,6 +16,7 @@
 
 #include "process_combo.h"
 #include <stddef.h>
+#include <stdint.h>
 #include "process_auto_shift.h"
 #include "caps_word.h"
 #include "timer.h"
@@ -28,6 +29,11 @@
 #include "keymap_introspection.h"
 
 __attribute__((weak)) void process_combo_event(uint16_t combo_index, bool pressed) {}
+
+__attribute__((weak)) void process_combo_record_kb(uint16_t combo_index, keyrecord_t *record) {
+    return process_combo_record_user(combo_index, record);
+}
+__attribute__((weak)) void process_combo_record_user(uint16_t combo_index, keyrecord_t *record) {}
 
 #ifndef COMBO_ONLY_FROM_LAYER
 __attribute__((weak)) uint8_t combo_ref_from_layer(uint8_t layer) {
@@ -123,6 +129,7 @@ static queued_combo_t combo_buffer[COMBO_BUFFER_LENGTH];
 #    define RESET_COMBO_STATE(combo) \
         do {                         \
             combo->disabled = false; \
+            combo->active = false; \
             combo->state    = 0;     \
         } while (0)
 #else
@@ -155,6 +162,7 @@ static inline void release_combo(uint16_t combo_index, combo_t *combo) {
             .event   = MAKE_COMBOEVENT(false),
             .keycode = combo->keycode,
         };
+        process_combo_record_kb(combo_index, &record);
 #ifndef NO_ACTION_TAPPING
         action_tapping_process(record);
 #else
@@ -231,6 +239,9 @@ static inline void dump_key_buffer(void) {
             continue;
         }
 
+        if (qrecord->combo_index != (uint16_t)-1) {
+          process_combo_record_kb(qrecord->combo_index, record);
+        }
         if (!record->keycode && qrecord->combo_index != (uint16_t)-1) {
             process_combo_event(qrecord->combo_index, true);
         } else {
@@ -286,6 +297,15 @@ static inline void _find_key_index_and_count(const uint16_t *keys, uint16_t keyc
     }
 }
 
+static inline void _find_keypos_index_and_count(const keypos_t *keyposes, keypos_t keypos, uint16_t *key_index, uint8_t *key_count) {
+    while (true) {
+      keypos_t kp = keyposes[*key_count];
+        if (kp.row == keypos.row && kp.col == keypos.col) *key_index = *key_count;
+        if (kp.row == (uint8_t)-1 && kp.col == (uint8_t)-1) break;
+        (*key_count)++;
+    }
+}
+
 void drop_combo_from_buffer(uint16_t combo_index) {
     /* Mark a combo as processed from the buffer. If the buffer is in the
      * beginning of the buffer, drop it.  */
@@ -326,11 +346,17 @@ void apply_combo(uint16_t combo_index, combo_t *combo) {
     for (uint8_t key_buffer_i = 0; key_buffer_i < key_buffer_size; key_buffer_i++) {
         queued_record_t *qrecord = &key_buffer[key_buffer_i];
         keyrecord_t *    record  = &qrecord->record;
-        uint16_t         keycode = qrecord->keycode;
 
         uint8_t  key_count = 0;
         uint16_t key_index = -1;
+
+#ifndef KEYPOS_COMBOS
+        uint16_t         keycode = qrecord->keycode;
         _find_key_index_and_count(combo->keys, keycode, &key_index, &key_count);
+#else
+        keypos_t keypos = record->event.key;
+        _find_keypos_index_and_count(combo->keyposes, keypos, &key_index, &key_count);
+#endif
 
         if (-1 == (int16_t)key_index) {
             // key not part of this combo
@@ -383,9 +409,10 @@ combo_t *overlaps(combo_t *combo1, combo_t *combo2) {
      * amount of keys, drop combo1. */
 
     uint8_t  idx1 = 0, idx2 = 0;
-    uint16_t key1, key2;
     bool     overlaps = false;
 
+#ifndef KEYPOS_COMBOS
+    uint16_t key1, key2;
     while ((key1 = pgm_read_word(&combo1->keys[idx1])) != COMBO_END) {
         idx2 = 0;
         while ((key2 = pgm_read_word(&combo2->keys[idx2])) != COMBO_END) {
@@ -394,6 +421,21 @@ combo_t *overlaps(combo_t *combo1, combo_t *combo2) {
         }
         idx1 += 1;
     }
+#else
+    keypos_t key1, key2;
+    key1 = combo1->keyposes[idx1];
+    while (key1.col != (uint8_t)-1 && key1.row != (uint8_t)-1) {
+        idx2 = 0;
+        key2 = combo2->keyposes[idx2];
+        while (key2.col != (uint8_t)-1 && key2.row != (uint8_t)-1) {
+            if (key1.row == key2.row && key1.col == key2.col) overlaps = true;
+            idx2 += 1;
+            key2 = combo2->keyposes[idx2];
+        }
+        idx1 += 1;
+        key1 = combo1->keyposes[idx1];
+    }
+#endif
 
     if (!overlaps) return NULL;
     if (idx2 < idx1) return combo2;
@@ -425,7 +467,17 @@ static bool keys_pressed_in_order(uint16_t combo_index, combo_t *combo, uint16_t
 static combo_key_action_t process_single_combo(combo_t *combo, uint16_t keycode, keyrecord_t *record, uint16_t combo_index) {
     uint8_t  key_count = 0;
     uint16_t key_index = -1;
+#ifdef KEYPOS_COMBOS
+    uint8_t  layer = get_highest_layer(layer_state | default_layer_state);
+    if (layer != combo->layer && !combo->active) {
+        // combo may be active from OSL and needs to be deactivated
+        return COMBO_KEY_NOT_PRESSED;
+    }
+    keypos_t keypos = record->event.key;
+    _find_keypos_index_and_count(combo->keyposes, keypos, &key_index, &key_count);
+#else
     _find_key_index_and_count(combo->keys, keycode, &key_index, &key_count);
+#endif
 
     /* Continue processing if key isn't part of current combo. */
     if (-1 == (int16_t)key_index) {
