@@ -255,24 +255,10 @@ const uint16_t PROGMEM commadot_combo[] = {my_COMMA, my_DOT, COMBO_END};
 const uint16_t PROGMEM dotslash_combo[] = {my_DOT, my_SLSH, COMBO_END};
 
 #define COMBOEND (uint8_t)-1
-/* #ifdef KEYPOS_COMBOS */
-/* #define COMBO(l, ck, ca) \  */
-/*   { .layer = (l), .keyposes = &(ck)[0], .keycode = (ca) } */
-/* #endif */
-const keypos_t kps[3] = {{0, 0}, {0, 1}, {COMBOEND, COMBOEND}};
-const combo_t  c      = {.layer=_L, .keyposes = kps, .keycode = KC_EQL};
 
 // clang-format off
+// ... are keyposes e.g. {0,0}, {0,1}
 #define KEYPOS_COMBO(KEYCODE, LAYER, ...) {.layer = LAYER, .keyposes = (const keypos_t PROGMEM[]){__VA_ARGS__, {COMBOEND, COMBOEND}}, .keycode = KEYCODE}
-
-#define COMBO_LAYOUT( L, H00, H01, H02, H03, H04,    H05, H06, H07, H08, H09, H10, H11, H12, H13, H14,    H15, H16, H17, H18, H19 ) \
-  KEYPOS_COMBO(H00, L, {0, 0}, {1, 0}), \
-      KEYPOS_COMBO(H01, L, {0, 1}, {1, 1}), \
-      KEYPOS_COMBO(H02, L, {0, 2}, {1, 2}), \
-      KEYPOS_COMBO(H03, L, {0, 3}, {1, 3}), \
-      KEYPOS_COMBO(H04, L, {0, 4}, {1, 4}), 
-
-
 
 #define COMBO_LAYOUT_VERTICAL( L, \
     V00, V01, V02, V03, V04,    V05, V06, V07, V08, V09, \
